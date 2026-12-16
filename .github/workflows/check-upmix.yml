@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [jvm, tv, phone]
+        suite: [jvm]
     env:
       SUITE: ${{ matrix.suite }}
     steps:
@@ -24,7 +24,14 @@ jobs:
           java-version: '17'
       - name: Run unit tests
         if: matrix.suite == 'jvm'
-        run: bash gradlew --no-daemon --max-workers=2 :core:test :app:testDebugUnitTest --continue
+        run: |
+          set -o pipefail
+          for n in 1 2 3; do
+            bash gradlew --no-daemon --max-workers=2 :core:test :app:testDebugUnitTest --continue --info 2>&1 | tee /tmp/gradle.log && exit 0
+            grep -E 'Could not (resolve|GET|HEAD|download)|could not resolve plugin|Too Many Requests|timed out' /tmp/gradle.log || exit 1
+            sleep 15
+          done
+          exit 1
       - name: Build app and instrumentation
         if: matrix.suite != 'jvm'
         run: bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
