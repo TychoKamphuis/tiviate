@@ -5,9 +5,15 @@ on:
 permissions:
   contents: read
 jobs:
-  assemble:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [jvm]
+    env:
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -16,70 +22,30 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build debug and test APKs
+      - name: Run unit tests
+        if: matrix.suite == 'jvm'
         run: |
+          set -o pipefail
+          export JAVA_TOOL_OPTIONS="-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+          version=15-robolectric-13954326-i7
+          path="org/robolectric/android-all-instrumented/$version"
+          name="android-all-instrumented-$version"
+          mkdir -p "$HOME/.m2/repository/$path"
+          for ext in pom jar; do
+            for repo in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              if curl -fsSL "$repo/$path/$name.$ext" -o "/tmp/sdk.$ext" && curl -fsSL "$repo/$path/$name.$ext.sha1" -o /tmp/checksum; then
+                test "$(sha1sum /tmp/sdk.$ext | cut -d' ' -f1)" = "$(awk '{print $1}' /tmp/checksum)"
+                mv "/tmp/sdk.$ext" "$HOME/.m2/repository/$path/$name.$ext"
+                break
+              fi
+            done
+          done
           for n in 1 2 3; do
-            bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest && exit 0
-            sleep 10
+            bash gradlew --no-daemon --max-workers=2 :core:test :app:testDebugUnitTest --continue 2>&1 | tee /tmp/gradle.log && exit 0
+            grep -E 'Could not (resolve|GET|HEAD|download)|could not resolve plugin|Too Many Requests|timed out' /tmp/gradle.log || exit 1
+            sleep 15
           done
           exit 1
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: upmix-test-apks
-          path: app/build/outputs/apk/**/*.apk
-          retention-days: 2
-  checks:
-    needs: assemble
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [tv, phone]
-    env:
-      SUITE: ${{ matrix.suite }}
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: upmix-test-apks
-      - name: Run fixture test on emulator
-        if: matrix.suite != 'jvm'
-        timeout-minutes: 15
-        run: |
-          set -euxo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sudo chmod 666 /dev/kvm
-          if [[ "$SUITE" == tv ]]; then
-            image='system-images;android-30;android-tv;x86'
-            profile=tv_1080p
-            phone=false
-          else
-            image='system-images;android-25;google_apis;x86'
-            profile=pixel
-            phone=true
-          fi
-          sdkmanager --list > /tmp/packages
-          grep -E 'android-tv;|android-25;google_apis;' /tmp/packages | head -40 || true
-          if ! grep -Fq "$image " /tmp/packages && [[ "$SUITE" == tv ]]; then
-            image=$(awk '/system-images;android-(30|31|32|33|34|35|36);android-tv;x86/ {print $1}' /tmp/packages | tail -1)
-          fi
-          sdkmanager "emulator" "$image" > /tmp/sdk.log || { tail -c 1000 /tmp/sdk.log; exit 1; }
-          echo no | avdmanager create avd -n test -k "$image" --device "$profile" --force
-          emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 3072 -cores 2 -no-metrics > /tmp/emulator.log 2>&1 &
-          trap 'tail -40 /tmp/emulator.log; adb logcat -d -t 200 | tail -50 || true; adb shell screencap -p /sdcard/last.png || true; adb pull /sdcard/last.png last.png || true' EXIT
-          timeout 140 adb wait-for-device
-          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-          adb shell input keyevent 82
-          for anim in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$anim" 0; done
-          adb install -r -t debug/*.apk
-          adb install -r -t androidTest/debug/*.apk
-          adb shell am instrument -w -e class app.tiviate.UpmixPlaybackTest -e phone "$phone" -e screenshots true app.tiviate.test/app.tiviate.TiviateTestRunner | tee run.txt
-          grep -F 'OK (1 test)' run.txt
-          adb pull /sdcard/upmix.png "$SUITE.png"
-          echo "BEGIN-$SUITE"
-          base64 -w 2048 "$SUITE.png"
-          echo "END-$SUITE"
-          trap - EXIT
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
