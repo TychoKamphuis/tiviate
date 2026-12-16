@@ -1,0 +1,30 @@
+name: Verify stereo upmix
+on:
+  push:
+    branches: [verify/stereo-upmix]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build debug APK and run upmix tests
+        run: |
+          bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:testDebugUnitTest \
+            --tests 'app.tiviate.player.StereoUpmixTest' \
+            --tests 'app.tiviate.player.UpmixSettingsTest' \
+            --tests 'app.tiviate.player.Media3EngineTest'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: tiviate-upmix-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
