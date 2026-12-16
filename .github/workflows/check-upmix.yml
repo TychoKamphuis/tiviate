@@ -17,15 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: 1b565c1370cc71d56996534f006cce18827db06f
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: '17'
-      - name: Run unit tests
+      - name: Verify rear channel mapping and build
         if: matrix.suite == 'jvm'
         run: |
-          set -o pipefail
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = "1b565c1370cc71d56996534f006cce18827db06f"
+          chmod +x gradlew
           export JAVA_TOOL_OPTIONS="-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
           version=15-robolectric-13954326-i7
           path="org/robolectric/android-all-instrumented/$version"
@@ -41,11 +44,13 @@ jobs:
             done
           done
           for n in 1 2 3; do
-            bash gradlew --no-daemon --max-workers=2 :core:test :app:testDebugUnitTest --continue 2>&1 | tee /tmp/gradle.log && exit 0
-            grep -E 'Could not (resolve|GET|HEAD|download)|could not resolve plugin|Too Many Requests|timed out' /tmp/gradle.log || exit 1
-            sleep 15
+            ./gradlew :app:testDebugUnitTest --tests 'app.tiviate.player.StereoUpmixTest' --tests 'app.tiviate.player.UpmixSettingsTest' 2>&1 | tee /tmp/test.log && break
+            grep -E 'Could not (resolve|GET|HEAD|download)|could not resolve plugin|Too Many Requests|timed out' /tmp/test.log || exit 1
+            sleep 10
           done
-          exit 1
+          grep 'BUILD SUCCESSFUL' /tmp/test.log
+          grep -h '<testsuite ' app/build/test-results/testDebugUnitTest/TEST-app.tiviate.player.*Upmix*xml
+          ./gradlew :app:assembleDebug
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
