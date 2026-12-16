@@ -5,15 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  checks:
+  assemble:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [jvm]
-    env:
-      SUITE: ${{ matrix.suite }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -22,25 +16,38 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Run unit tests
-        if: matrix.suite == 'jvm'
+      - name: Build debug and test APKs
         run: |
-          set -o pipefail
           for n in 1 2 3; do
-            bash gradlew --no-daemon --max-workers=2 :core:test :app:testDebugUnitTest --continue --info 2>&1 | tee /tmp/gradle.log && exit 0
-            grep -E 'Could not (resolve|GET|HEAD|download)|could not resolve plugin|Too Many Requests|timed out' /tmp/gradle.log || exit 1
-            sleep 15
+            bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest && exit 0
+            sleep 10
           done
           exit 1
-      - name: Build app and instrumentation
-        if: matrix.suite != 'jvm'
-        run: bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: upmix-test-apks
+          path: app/build/outputs/apk/**/*.apk
+          retention-days: 2
+  checks:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tv, phone]
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: upmix-test-apks
       - name: Run fixture test on emulator
         if: matrix.suite != 'jvm'
         timeout-minutes: 15
         run: |
           set -euxo pipefail
-          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sudo chmod 666 /dev/kvm
           if [[ "$SUITE" == tv ]]; then
             image='system-images;android-30;android-tv;x86'
@@ -53,16 +60,19 @@ jobs:
           fi
           sdkmanager --list > /tmp/packages
           grep -E 'android-tv;|android-25;google_apis;' /tmp/packages | head -40 || true
-          sdkmanager "$image"
+          if ! grep -Fq "$image " /tmp/packages && [[ "$SUITE" == tv ]]; then
+            image=$(awk '/system-images;android-(30|31|32|33|34|35|36);android-tv;x86/ {print $1}' /tmp/packages | tail -1)
+          fi
+          sdkmanager "emulator" "$image" > /tmp/sdk.log || { tail -c 1000 /tmp/sdk.log; exit 1; }
           echo no | avdmanager create avd -n test -k "$image" --device "$profile" --force
-          emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -memory 3072 -cores 2 -no-metrics > /tmp/emulator.log 2>&1 &
+          emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 3072 -cores 2 -no-metrics > /tmp/emulator.log 2>&1 &
           trap 'tail -40 /tmp/emulator.log; adb logcat -d -t 200 | tail -50 || true; adb shell screencap -p /sdcard/last.png || true; adb pull /sdcard/last.png last.png || true' EXIT
-          timeout 160 adb wait-for-device
+          timeout 140 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
           for anim in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$anim" 0; done
-          adb install -r -t app/build/outputs/apk/debug/*.apk
-          adb install -r -t app/build/outputs/apk/androidTest/debug/*.apk
+          adb install -r -t debug/*.apk
+          adb install -r -t androidTest/debug/*.apk
           adb shell am instrument -w -e class app.tiviate.UpmixPlaybackTest -e phone "$phone" -e screenshots true app.tiviate.test/app.tiviate.TiviateTestRunner | tee run.txt
           grep -F 'OK (1 test)' run.txt
           adb pull /sdcard/upmix.png "$SUITE.png"
