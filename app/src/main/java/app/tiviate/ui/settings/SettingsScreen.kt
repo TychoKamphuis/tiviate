@@ -120,6 +120,8 @@ import app.tiviate.data.BufferPreset
 import app.tiviate.data.ChannelSort
 import app.tiviate.data.DisplayMode
 import app.tiviate.data.OpenOn
+import app.tiviate.data.REAR_PERCENT_RANGE
+import app.tiviate.data.StereoUpmixMode
 import app.tiviate.data.GuideHighlight
 import app.tiviate.AutoStart
 import app.tiviate.data.UpDownMode
@@ -1488,8 +1490,20 @@ private fun PlayerSection() {
         Heading(t("Picture and sound"))
         ToggleRow(t("Match TV refresh rate to video"), settings.matchRefreshRate, { update { it.copy(matchRefreshRate = !it.matchRefreshRate) } }, tag = "setting_afr", caption = t("Refresh-rate matching removes judder on 25/50 fps channels; the screen may blink when it switches."))
         ToggleRow(t("Prefer surround sound (5.1/7.1) when a channel has it"), settings.preferSurround, { update { it.copy(preferSurround = !it.preferSurround) } }, tag = "setting_surround")
-        ToggleRow(t("Upmix stereo to 5.1"), settings.stereoUpmix, { update { it.copy(stereoUpmix = !it.stereoUpmix) } },
-            tag = "setting_stereo_upmix", caption = t("Requires 5.1 PCM output. Passthrough skips the effect. Tunneling is suspended while upmix is on."))
+        ValueRow(t("Upmix stereo to 5.1"), settings.stereoUpmixMode.label, "setting_stereo_upmix",
+            caption = t("Requires 5.1 PCM output. Passthrough skips the effect. Tunneling is suspended while upmix is on.")) {
+            update { it.copy(stereoUpmixMode = StereoUpmixMode.entries.after(it.stereoUpmixMode)) }
+        }
+        if (settings.stereoUpmixMode == StereoUpmixMode.FULL_STEREO) {
+            fun adjustRear(delta: Int) = update {
+                it.copy(rearSpeakerPercent = (it.rearSpeakerPercent + delta).coerceIn(REAR_PERCENT_RANGE))
+            }
+            StepperRow(
+                tf("Rear speakers (%d%% of front level)", settings.rearSpeakerPercent), "setting_rear_level",
+                "−1%", "setting_rear_minus", { adjustRear(-1) },
+                "+1%", "setting_rear_plus", { adjustRear(1) },
+            )
+        }
         ToggleRow(t("Audio passthrough (Dolby, DTS)"), settings.audioPassthrough, { update { it.copy(audioPassthrough = !it.audioPassthrough) } }, tag = "setting_passthrough", caption = t("Surround sound goes to the TV, soundbar or receiver as it is, when it can take it. Turn off if one gives no sound: Tiviate then decodes it."))
         ValueRow(t("Audio sync"), app.tiviate.ui.player.audioSyncLabel(settings.audioOffsetMs), "setting_audio_sync") {
             update { it.copy(audioOffsetMs = listOf(0, 50, 100, 150, 200, 300, 400, 500, -500, -400, -300, -200, -150, -100, -50).after(it.audioOffsetMs)) }

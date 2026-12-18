@@ -44,6 +44,13 @@ enum class BufferPreset(override val english: String, val minMs: Int, val maxMs:
     }
 }
 
+enum class StereoUpmixMode(override val english: String) : Labelled {
+    OFF("Off"), SURROUND("Surround"), FULL_STEREO("Full stereo"),
+}
+
+const val DEFAULT_REAR_PERCENT = 85
+val REAR_PERCENT_RANGE = 50..100
+
 /** Order of channels inside a group. */
 enum class ChannelSort(override val english: String) : Labelled {
     PLAYLIST("Playlist order"), NAME("Name"), NUMBER("Number"), NEWEST("Newest first"), MOST_WATCHED("Most watched"), MANUAL("My order"),
@@ -417,8 +424,11 @@ data class AppSettings(
     val animations: Boolean = true,
     /** UI language tag, null = the TV's language. */
     val language: String? = null,
-    val stereoUpmix: Boolean = false,
+    val stereoUpmixMode: StereoUpmixMode = StereoUpmixMode.OFF,
+    val rearSpeakerPercent: Int = DEFAULT_REAR_PERCENT,
 ) {
+    val stereoUpmix: Boolean get() = stereoUpmixMode != StereoUpmixMode.OFF
+
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
 }
 
@@ -612,7 +622,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[PIN_LOCKOUT] = next.pinLockout
             p.setOrRemove(UDP_PROXY, next.udpProxy)
             p[AUDIO_PASSTHROUGH] = next.audioPassthrough
-            p[STEREO_UPMIX] = next.stereoUpmix
+            p[STEREO_UPMIX_MODE] = next.stereoUpmixMode.name
+            p.remove(STEREO_UPMIX)
+            p[REAR_SPEAKER_PERCENT] = next.rearSpeakerPercent.coerceIn(REAR_PERCENT_RANGE)
             p[GUIDE_LOGOS_FIRST] = next.guideLogosFirst
             p.setOrRemove(LOGO_FOLDER, next.logoFolder)
             p[PROGRAMME_HISTORY] = next.programmeHistory.joinToString("")
@@ -800,7 +812,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         pinLockout = p[PIN_LOCKOUT] ?: true,
         udpProxy = p[UDP_PROXY],
         audioPassthrough = p[AUDIO_PASSTHROUGH] ?: true,
-        stereoUpmix = p[STEREO_UPMIX] ?: false,
+        // Older installations and backups only have the on/off switch.
+        stereoUpmixMode = enumOr(p[STEREO_UPMIX_MODE], if (p[STEREO_UPMIX] == true) StereoUpmixMode.SURROUND else StereoUpmixMode.OFF),
+        rearSpeakerPercent = (p[REAR_SPEAKER_PERCENT] ?: DEFAULT_REAR_PERCENT).coerceIn(REAR_PERCENT_RANGE),
         guideLogosFirst = p[GUIDE_LOGOS_FIRST] ?: false,
         logoFolder = p[LOGO_FOLDER],
         programmeHistory = p[PROGRAMME_HISTORY]?.split('')?.filter { it.isNotBlank() }.orEmpty(),
@@ -999,6 +1013,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val UDP_PROXY = stringPreferencesKey("udp_proxy")
         private val AUDIO_PASSTHROUGH = booleanPreferencesKey("audio_passthrough")
         private val STEREO_UPMIX = booleanPreferencesKey("stereo_upmix")
+        private val STEREO_UPMIX_MODE = stringPreferencesKey("stereo_upmix_mode")
+        private val REAR_SPEAKER_PERCENT = intPreferencesKey("rear_speaker_percent")
         private val GUIDE_LOGOS_FIRST = booleanPreferencesKey("guide_logos_first")
         private val LOGO_FOLDER = stringPreferencesKey("logo_folder")
         private val PROGRAMME_HISTORY = stringPreferencesKey("programme_history")
