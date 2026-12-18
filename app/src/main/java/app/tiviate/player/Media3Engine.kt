@@ -31,6 +31,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
 import app.tiviate.data.AppSettings
+import app.tiviate.data.StereoUpmixMode
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -89,6 +90,7 @@ class Media3Engine(
 
     /** Sound against picture, µs (+ = sound later); read by the audio sink on the playback thread. */
     @Volatile private var audioOffsetUs: Long = settings.audioOffsetMs * 1_000L
+    @Volatile private var rearSpeakerPercent = settings.rearSpeakerPercent
     private var surroundChecked = false
     private var subtitlesChecked = false
     /** The channel's tracks as last written to the log: each change once (a report shows what played). */
@@ -301,7 +303,9 @@ class Media3Engine(
                 @Suppress("DEPRECATION")
                 val builder = if (s.audioPassthrough) DefaultAudioSink.Builder(context) else DefaultAudioSink.Builder()
                 if (s.stereoUpmix) {
-                    builder.setAudioProcessors(arrayOf(StereoUpmix { rate -> supportsPcm51(context, rate) }))
+                    val fullStereo = s.stereoUpmixMode == StereoUpmixMode.FULL_STEREO
+                    val upmix = StereoUpmix(fullStereo, { rearSpeakerPercent }) { rate -> supportsPcm51(context, rate) }
+                    builder.setAudioProcessors(arrayOf(upmix))
                 }
                 val sink = builder.setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
@@ -362,7 +366,7 @@ class Media3Engine(
             newSettings.preferSoftwareDecoder != settings.preferSoftwareDecoder ||
             newSettings.preferSoftwareAudio != settings.preferSoftwareAudio ||
             newSettings.audioPassthrough != settings.audioPassthrough ||
-            newSettings.stereoUpmix != settings.stereoUpmix ||
+            newSettings.stereoUpmixMode != settings.stereoUpmixMode ||
             newSettings.tunneling != settings.tunneling ||
             newSettings.videoTextureView != settings.videoTextureView
         val prefsChanged = newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
@@ -370,6 +374,7 @@ class Media3Engine(
             newSettings.preferredTextLanguage != settings.preferredTextLanguage ||
             newSettings.highestQuality != settings.highestQuality
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
+        rearSpeakerPercent = newSettings.rearSpeakerPercent
         settings = newSettings
         player.videoChangeFrameRateStrategy = frameRateStrategy(newSettings)
         if (!needsRebuild) {
